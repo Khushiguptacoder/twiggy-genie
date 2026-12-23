@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from typing import Optional
 from app.services.data_loader import get_all_dishes
 
@@ -13,7 +13,6 @@ def get_restaurant_menu(
     jain_friendly: Optional[bool] = None,
     search: Optional[str] = None
 ):
-
     dishes = get_all_dishes()
 
     restaurant_menu = [
