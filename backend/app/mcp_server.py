@@ -1,349 +1,176 @@
-from mcp.server.fastmcp import FastMCP, Context
-from mcp.server.auth.provider import AccessToken, TokenVerifier
-from mcp.server.auth.settings import AuthSettings
-from mcp.server.auth.middleware.auth_context import get_access_token
+import json
 
-from jose import jwt, JWTError
-from typing import Optional
-import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
 
-from app.auth import SECRET_KEY, ALGORITHM
+from app.database import get_db
+from app.dependencies import get_current_user
+from app.models.cart import Cart
+from app.models.user import User
+from app.services.data_loader import get_all_dishes
 
 
-# ==========================================
-# JWT TOKEN VERIFICATION
-# ==========================================
+router = APIRouter(prefix="/api/cart", tags=["Cart"])
 
-class JWTTokenVerifier(TokenVerifier):
 
-    async def verify_token(self, token: str) -> Optional[AccessToken]:
-        try:
-            payload = jwt.decode(
-                token,
-                SECRET_KEY,
-                algorithms=[ALGORITHM]
-            )
-
-            user_id = payload.get("sub")
-            expires_at = payload.get("exp")
-
-            if not user_id or not expires_at:
-                return None
-
-            return AccessToken(
-                token=token,
-                client_id=f"twiggy-user-{user_id}",
-                scopes=[],
-                expires_at=int(expires_at)
-            )
-
-        except (JWTError, ValueError, TypeError):
-            return None
+class AddToCartRequest(BaseModel):
+    dish_id: str
+    quantity: int = Field(default=1, ge=1)
 
 
 # ==========================================
-# MCP SERVER CONFIGURATION
+# ADD TO CART
 # ==========================================
 
-mcp = FastMCP(
-    "Twiggy Genie",
-    host="0.0.0.0",
-    port=8001,
-    token_verifier=JWTTokenVerifier(),
-    auth=AuthSettings(
-        issuer_url="http://127.0.0.1:8000",
-        resource_server_url="http://127.0.0.1:8001/mcp",
-        required_scopes=[],
-        validate_token_resource=False
+@router.post("/add")
+def add_to_cart(
+    data: AddToCartRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    print("ADD CART USER ID:", current_user.id)
+
+    dishes = get_all_dishes()
+
+    dish = next(
+        (d for d in dishes if d["id"] == data.dish_id),
+        None
     )
-)
 
-
-# ==========================================
-# GET AUTHENTICATED USER TOKEN
-# ==========================================
-
-def get_user_token(ctx: Context) -> str:
-
-    access_token = get_access_token()
-
-    if not access_token:
-        raise ValueError("Authentication required")
-
-    return access_token.token
-
-
-# ==========================================
-# TEST CONNECTION
-# ==========================================
-
-@mcp.tool()
-def test_connection() -> str:
-    """Check whether Twiggy Genie MCP server is working."""
-
-    return "Twiggy Genie MCP Server is running successfully!"
-
-
-# ==========================================
-# 1. SEARCH RESTAURANTS
-# ==========================================
-
-@mcp.tool()
-async def search_restaurants(
-    city: str,
-    cuisine: str = "",
-    min_rating: float = 0
-) -> dict:
-    """Search restaurants by city, cuisine and minimum rating."""
-
-    params = {
-        "city": city,
-        "min_rating": min_rating
-    }
-
-    if cuisine:
-        params["cuisine"] = cuisine
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.get(
-            "http://127.0.0.1:8000/api/restaurants/search",
-            params=params
+    if not dish:
+        raise HTTPException(
+            status_code=404,
+            detail="Dish not found"
         )
 
-        response.raise_for_status()
+    cart = db.query(Cart).filter(
+        Cart.user_id == current_user.id,
+        Cart.status == "active"
+    ).first()
 
-        return response.json()
+    if not cart:
 
-
-# ==========================================
-# 2. GET MENU
-# ==========================================
-
-@mcp.tool()
-async def get_menu(
-    restaurant_id: str,
-    veg_type: Optional[str] = None,
-    max_price: Optional[float] = None,
-    jain_friendly: Optional[bool] = None,
-    search: Optional[str] = None
-) -> dict:
-    """Get restaurant menu with dietary and price filters."""
-
-    params = {}
-
-    if veg_type:
-        params["veg_type"] = veg_type
-
-    if max_price is not None:
-        params["max_price"] = max_price
-
-    if jain_friendly is not None:
-        params["jain_friendly"] = jain_friendly
-
-    if search:
-        params["search"] = search
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.get(
-            f"http://127.0.0.1:8000/api/restaurants/{restaurant_id}/menu",
-            params=params
+        cart = Cart(
+            user_id=current_user.id,
+            restaurant_id=dish["restaurant_id"],
+            items="[]"
         )
 
-        response.raise_for_status()
+        db.add(cart)
+        db.commit()
+        db.refresh(cart)
 
-        return response.json()
+    if cart.restaurant_id != dish["restaurant_id"]:
 
-
-# ==========================================
-# 3. ADD TO CART
-# ==========================================
-
-@mcp.tool()
-async def add_to_cart(
-    dish_id: str,
-    quantity: int = 1,
-    ctx: Context = None
-) -> dict:
-    """Add a dish to the authenticated user's cart."""
-
-    if quantity < 1:
-        raise ValueError("Quantity must be at least 1")
-
-    token = get_user_token(ctx)
-
-    headers = {
-        "Authorization": f"Bearer {token}"
-    }
-
-    payload = {
-        "dish_id": dish_id,
-        "quantity": quantity
-    }
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.post(
-            "http://127.0.0.1:8000/api/cart/add",
-            json=payload,
-            headers=headers
+        raise HTTPException(
+            status_code=400,
+            detail="You can order from only one restaurant per cart"
         )
 
-        response.raise_for_status()
+    items = json.loads(cart.items)
 
-        return response.json()
+    existing_item = next(
+        (
+            item for item in items
+            if item["dish_id"] == data.dish_id
+        ),
+        None
+    )
 
+    if existing_item:
 
-# ==========================================
-# 4. VIEW CART
-# ==========================================
+        existing_item["quantity"] += data.quantity
 
-@mcp.tool()
-async def view_cart(ctx: Context) -> dict:
-    """View the authenticated user's shopping cart."""
+    else:
 
-    token = get_user_token(ctx)
+        items.append({
+            "dish_id": data.dish_id,
+            "quantity": data.quantity
+        })
 
-    headers = {
-        "Authorization": f"Bearer {token}"
+    cart.items = json.dumps(items)
+
+    db.commit()
+    db.refresh(cart)
+
+    print("SAVED CART ITEMS:", cart.items)
+    print("CART ID:", cart.id)
+
+    return {
+        "message": "Dish added to cart successfully",
+        "cart_id": cart.id,
+        "items": items
     }
 
-    async with httpx.AsyncClient() as client:
 
-        response = await client.get(
-            "http://127.0.0.1:8000/api/cart/view",
-            headers=headers
+# ==========================================
+# VIEW CART
+# ==========================================
+
+@router.get("/view")
+def view_cart(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    print("VIEW CART USER ID:", current_user.id)
+
+    cart = db.query(Cart).filter(
+        Cart.user_id == current_user.id,
+        Cart.status == "active"
+    ).first()
+
+    if not cart:
+
+        print("NO ACTIVE CART FOUND")
+
+        return {
+            "message": "Your cart is empty",
+            "items": [],
+            "total_price": 0
+        }
+
+    items = json.loads(cart.items)
+
+    print("FETCHED CART ITEMS:", items)
+
+    dishes = get_all_dishes()
+
+    cart_details = []
+    total_price = 0
+
+    for item in items:
+
+        dish = next(
+            (
+                d for d in dishes
+                if d["id"] == item["dish_id"]
+            ),
+            None
         )
 
-        response.raise_for_status()
+        if dish:
 
-        return response.json()
+            subtotal = dish["price"] * item["quantity"]
 
+            total_price += subtotal
 
-# ==========================================
-# 5. PREVIEW ORDER
-# ==========================================
+            cart_details.append({
+                "dish_id": dish["id"],
+                "dish_name": dish["name"],
+                "quantity": item["quantity"],
+                "price": dish["price"],
+                "subtotal": subtotal
+            })
 
-@mcp.tool()
-async def preview_order(ctx: Context) -> dict:
-    """Preview the user's order before placing it."""
+    print("FINAL CART DETAILS:", cart_details)
+    print("TOTAL PRICE:", total_price)
 
-    token = get_user_token(ctx)
-
-    headers = {
-        "Authorization": f"Bearer {token}"
+    return {
+        "cart_id": cart.id,
+        "restaurant_id": cart.restaurant_id,
+        "items": cart_details,
+        "total_price": total_price
     }
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.post(
-            "http://127.0.0.1:8000/api/orders/preview",
-            headers=headers
-        )
-
-        response.raise_for_status()
-
-        return response.json()
-
-
-# ==========================================
-# 6. PLACE ORDER
-# ==========================================
-
-@mcp.tool()
-async def place_order(
-    confirmation_id: str,
-    confirm_above_2000: bool = False,
-    ctx: Context = None
-) -> dict:
-    """Place an order using a valid preview confirmation ID."""
-
-    token = get_user_token(ctx)
-
-    headers = {
-        "Authorization": f"Bearer {token}"
-    }
-
-    payload = {
-        "confirmation_id": confirmation_id,
-        "confirm_above_2000": confirm_above_2000
-    }
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.post(
-            "http://127.0.0.1:8000/api/orders/place",
-            json=payload,
-            headers=headers
-        )
-
-        response.raise_for_status()
-
-        return response.json()
-
-
-# ==========================================
-# 7. TRACK ORDER
-# ==========================================
-
-@mcp.tool()
-async def track_order(
-    order_id: int,
-    ctx: Context
-) -> dict:
-    """Track the status of an order."""
-
-    token = get_user_token(ctx)
-
-    headers = {
-        "Authorization": f"Bearer {token}"
-    }
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.get(
-            f"http://127.0.0.1:8000/api/orders/track/{order_id}",
-            headers=headers
-        )
-
-        response.raise_for_status()
-
-        return response.json()
-
-
-# ==========================================
-# 8. CANCEL ORDER
-# ==========================================
-
-@mcp.tool()
-async def cancel_order(
-    order_id: int,
-    ctx: Context
-) -> dict:
-    """Cancel an eligible order."""
-
-    token = get_user_token(ctx)
-
-    headers = {
-        "Authorization": f"Bearer {token}"
-    }
-
-    async with httpx.AsyncClient() as client:
-
-        response = await client.post(
-            f"http://127.0.0.1:8000/api/orders/cancel/{order_id}",
-            headers=headers
-        )
-
-        response.raise_for_status()
-
-        return response.json()
-
-
-# ==========================================
-# START MCP SERVER
-# ==========================================
-
-if __name__ == "__main__":
-    mcp.run(transport="streamable-http")

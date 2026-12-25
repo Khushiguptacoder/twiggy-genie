@@ -1,36 +1,64 @@
-
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import Base, engine
+from app.database import engine, Base
+
+# Import models
 from app.models.user import User
-from app.routes.auth_routes import router as auth_router
-from app.routes.eval_routes import router as eval_router
-from app.routes.restaurant_routes import router as restaurant_router
-from app.routes.menu_routes import router as menu_router
 from app.models.cart import Cart
 from app.models.order import Order
-from app.routes.cart_routes import router as cart_router
-from app.routes.order_routes import router as order_router
+
+# Import routes
+from app.routes import auth_routes
+from app.routes import cart_routes
+from app.routes import eval_routes
+from app.routes import menu_routes
+from app.routes import order_routes
+from app.routes import restaurant_routes
+from app.routes import chat_routes
+
+
+# Create database tables
 Base.metadata.create_all(bind=engine)
 
+
+# Initialize FastAPI
 app = FastAPI(
     title="Twiggy Genie API",
-    description="AI-powered food ordering platform",
+    description="AI Powered Food Ordering Assistant",
     version="1.0.0"
 )
 
-app.include_router(auth_router)
-app.include_router(eval_router)
-app.include_router(restaurant_router)
-app.include_router(menu_router)
-app.include_router(cart_router)
-app.include_router(order_router)
 
+# Enable CORS for React frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# Register API routes
+app.include_router(auth_routes.router)
+app.include_router(cart_routes.router)
+app.include_router(eval_routes.router)
+app.include_router(menu_routes.router)
+app.include_router(order_routes.router)
+app.include_router(restaurant_routes.router)
+app.include_router(chat_routes.router)
+
+
+# Root endpoint
 @app.get("/")
 def home():
     return {
         "message": "Welcome to Twiggy Genie API!",
-        "status": "Running successfully"
+        "status": "Running Successfully"
     }
 
 
