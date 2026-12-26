@@ -1,0 +1,9 @@
+.env
+**/.env
+venv/
+backend/venv/
+backend/.env
+backend/*.db
+backend/reports/
+backend/tests/
+dataset/

@@ -8,6 +8,7 @@ from app.dependencies import get_current_user
 from app.models.cart import Cart
 from app.models.user import User
 from app.services.data_loader import get_all_dishes
+from app.services.order_security import dietary_violation
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/cart", tags=["Cart"])
@@ -33,6 +34,10 @@ def add_to_cart(
 
     if not dish:
         raise HTTPException(status_code=404, detail="Dish not found")
+
+    violation = dietary_violation(current_user, dish)
+    if violation:
+        raise HTTPException(status_code=400, detail=violation)
 
     cart = db.query(Cart).filter(
         Cart.user_id == current_user.id,

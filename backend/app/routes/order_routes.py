@@ -1,8 +1,10 @@
 import json
+import os
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,6 +13,13 @@ from app.models.cart import Cart
 from app.models.order import Order
 from app.models.user import User
 from app.services.data_loader import get_all_dishes
+from app.services.order_security import (
+    OrderSecurityError,
+    dietary_violation,
+    issue_order_consent,
+    place_order_with_consent,
+    utc_now_naive,
+)
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -46,22 +55,9 @@ def preview_order(
         if not dish:
             raise HTTPException(status_code=404, detail="Dish not found")
 
-        if current_user.diet == "veg" and dish["veg_type"] != "veg":
-            raise HTTPException(status_code=400, detail="Non-veg dish not allowed")
-
-        if current_user.diet == "jain" and not dish["jain_friendly"]:
-            raise HTTPException(status_code=400, detail="Dish is not Jain-friendly")
-
-        dish_allergens = [
-            allergen.lower() for allergen in dish.get("allergens", [])
-        ]
-
-        user_allergens = [
-            allergen.lower() for allergen in (current_user.allergens or [])
-        ]
-
-        if set(dish_allergens).intersection(user_allergens):
-            raise HTTPException(status_code=400, detail="Allergen restriction detected")
+        violation = dietary_violation(current_user, dish)
+        if violation:
+            raise HTTPException(status_code=400, detail=violation)
 
         subtotal = dish["price"] * item["quantity"]
         total_price += subtotal
@@ -75,7 +71,7 @@ def preview_order(
         })
 
     confirmation_id = str(uuid.uuid4())
-    expires_at = datetime.utcnow() + timedelta(minutes=10)
+    expires_at = utc_now_naive() + timedelta(minutes=10)
 
     preview = Order(
         user_id=current_user.id,
@@ -107,9 +103,38 @@ def preview_order(
 from pydantic import BaseModel
 
 
-class PlaceOrderRequest(BaseModel):
+class ConfirmOrderRequest(BaseModel):
     confirmation_id: str
     confirm_above_2000: bool = False
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str
+    consent_token: str = Field(min_length=43, max_length=128)
+
+
+@router.post("/confirm")
+def confirm_order(
+    data: ConfirmOrderRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    try:
+        consent_token, expires_at = issue_order_consent(
+            db,
+            current_user,
+            data.confirmation_id,
+            data.confirm_above_2000,
+        )
+    except OrderSecurityError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.detail) from error
+
+    return {
+        "message": "Explicit order confirmation recorded",
+        "confirmation_id": data.confirmation_id,
+        "consent_token": consent_token,
+        "expires_at": expires_at.isoformat(),
+    }
 
 
 @router.post("/place")
@@ -118,47 +143,15 @@ def place_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    order = db.query(Order).filter(
-        Order.confirmation_id == data.confirmation_id,
-        Order.user_id == current_user.id,
-        Order.status == "PREVIEW"
-    ).first()
-
-    if not order:
-        raise HTTPException(
-            status_code=404,
-            detail="Invalid or already used confirmation ID"
+    try:
+        order = place_order_with_consent(
+            db,
+            current_user,
+            data.confirmation_id,
+            data.consent_token,
         )
-
-    if not order.expires_at or order.expires_at < datetime.utcnow():
-        raise HTTPException(
-            status_code=400,
-            detail="Order confirmation has expired. Please preview again."
-        )
-
-    if order.total_price > 2000 and not data.confirm_above_2000:
-        raise HTTPException(
-            status_code=400,
-            detail="Additional confirmation required for orders above ₹2000"
-        )
-
-    cart = db.query(Cart).filter(
-        Cart.user_id == current_user.id,
-        Cart.restaurant_id == order.restaurant_id,
-        Cart.status == "active"
-    ).first()
-
-    if not cart:
-        raise HTTPException(
-            status_code=400,
-            detail="Active cart not found"
-        )
-
-    order.status = "PLACED"
-    cart.status = "ordered"
-
-    db.commit()
-    db.refresh(order)
+    except OrderSecurityError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.detail) from error
 
     return {
         "message": "Order placed successfully!",
@@ -229,6 +222,9 @@ def simulate_order(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    if os.getenv("ENABLE_ORDER_STATUS_SIMULATION", "").strip().lower() != "true":
+        raise HTTPException(status_code=404, detail="Not found")
+
     order = db.query(Order).filter(
         Order.id == order_id,
         Order.user_id == current_user.id

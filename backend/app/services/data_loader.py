@@ -1,12 +1,19 @@
 import json
 from pathlib import Path
 
-# Project root directory
-BASE_DIR = Path(__file__).resolve().parents[3]
+PROJECT_DATASET_DIR = Path(__file__).resolve().parents[3] / "dataset"
+PACKAGED_DATASET_DIR = Path(__file__).resolve().parents[1] / "data"
 
-# Dataset file paths
-RESTAURANTS_FILE = BASE_DIR / "dataset" / "restaurants.json"
-DISHES_FILE = BASE_DIR / "dataset" / "dishes.json"
+
+def _catalog_path(filename: str) -> Path:
+    project_path = PROJECT_DATASET_DIR / filename
+    if project_path.is_file():
+        return project_path
+    return PACKAGED_DATASET_DIR / filename
+
+
+RESTAURANTS_FILE = _catalog_path("restaurants.json")
+DISHES_FILE = _catalog_path("dishes.json")
 
 
 def load_json(file_path):

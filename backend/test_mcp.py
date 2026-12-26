@@ -1,13 +1,25 @@
 import asyncio
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
+from app.auth import create_access_token
+from app.database import SessionLocal
+from app.models.user import User
 
-TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwiZXhwIjoxNzk4Mjg2MDE4fQ._0q80bCkCq4bW487IMqNI68xF6WD0uXyHUAsh50A7uY"
+
+def get_test_token():
+    db = SessionLocal()
+    try:
+        user = db.query(User).first()
+        if user is None:
+            raise RuntimeError("Create or preserve an existing user before running MCP tests")
+        return create_access_token({"sub": str(user.id)})
+    finally:
+        db.close()
 
 async def main():
 
     headers = {
-        "Authorization": f"Bearer {TOKEN}"
+        "Authorization": f"Bearer {get_test_token()}"
     }
 
     async with streamablehttp_client(

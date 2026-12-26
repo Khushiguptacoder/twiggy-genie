@@ -28,7 +28,7 @@ def signup(user_data: UserRegister, db: Session = Depends(get_db)):
             detail="Email already registered"
         )
 
-    if user_data.diet not in ["veg", "nonveg", "jain"]:
+    if user_data.diet not in ["veg", "nonveg", "jain", "eggetarian"]:
         raise HTTPException(status_code=400, detail="Invalid diet")
 
     if user_data.budget <= 0:

@@ -7,7 +7,7 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8)
     address: Optional[str] = None
-    diet: str = "veg"
+    diet: Literal["veg", "jain", "eggetarian", "nonveg"] = "veg"
     allergens: List[str] = []
     budget: float = 500
 
