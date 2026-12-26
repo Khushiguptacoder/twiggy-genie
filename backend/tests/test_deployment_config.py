@@ -45,9 +45,14 @@ from app.routes.eval_routes import router as eval_router
 class JwtEnvironmentDiagnosticTests(unittest.TestCase):
     def test_diagnostic_logs_only_presence_state_and_app_environment(self):
         dummy_secret = "dummy-secret-must-not-be-logged"
+        dummy_test_secret = "dummy-test-secret-must-not-be-logged"
         with patch.dict(
             os.environ,
-            {"JWT_SECRET_KEY": dummy_secret, "APP_ENV": "production"},
+            {
+                "JWT_SECRET_KEY": dummy_secret,
+                "JWT_SECRET_KEY_TEST": dummy_test_secret,
+                "APP_ENV": "production",
+            },
         ):
             with self.assertLogs("app.auth", level="WARNING") as captured:
                 _log_jwt_environment_diagnostic()
@@ -55,8 +60,11 @@ class JwtEnvironmentDiagnosticTests(unittest.TestCase):
         message = "\n".join(captured.output)
         self.assertIn("JWT_SECRET_KEY exists=True", message)
         self.assertIn("non_empty=True", message)
+        self.assertIn("JWT_SECRET_KEY_TEST exists=True", message)
+        self.assertIn("JWT_SECRET_KEY_TEST exists=True non_empty=True", message)
         self.assertIn("APP_ENV='production'", message)
         self.assertNotIn(dummy_secret, message)
+        self.assertNotIn(dummy_test_secret, message)
 
     def test_diagnostic_distinguishes_unset_from_empty_secret(self):
         with patch.dict(os.environ, {"APP_ENV": "production"}, clear=True):
@@ -64,17 +72,25 @@ class JwtEnvironmentDiagnosticTests(unittest.TestCase):
                 _log_jwt_environment_diagnostic()
         self.assertIn("JWT_SECRET_KEY exists=False", captured.output[0])
         self.assertIn("non_empty=False", captured.output[0])
+        self.assertIn("JWT_SECRET_KEY_TEST exists=False", captured.output[0])
+        self.assertIn("JWT_SECRET_KEY_TEST exists=False non_empty=False", captured.output[0])
         self.assertIn("APP_ENV='production'", captured.output[0])
 
         with patch.dict(
             os.environ,
-            {"JWT_SECRET_KEY": "", "APP_ENV": "production"},
+            {
+                "JWT_SECRET_KEY": "",
+                "JWT_SECRET_KEY_TEST": "",
+                "APP_ENV": "production",
+            },
             clear=True,
         ):
             with self.assertLogs("app.auth", level="WARNING") as captured:
                 _log_jwt_environment_diagnostic()
         self.assertIn("JWT_SECRET_KEY exists=True", captured.output[0])
         self.assertIn("non_empty=False", captured.output[0])
+        self.assertIn("JWT_SECRET_KEY_TEST exists=True", captured.output[0])
+        self.assertIn("JWT_SECRET_KEY_TEST exists=True non_empty=False", captured.output[0])
 
 
 class DeploymentConfigurationTests(unittest.TestCase):

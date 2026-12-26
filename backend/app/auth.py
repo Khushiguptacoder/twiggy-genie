@@ -18,9 +18,12 @@ pwd_context = CryptContext(
 
 def _log_jwt_environment_diagnostic():
     logger.warning(
-        "JWT startup diagnostic: JWT_SECRET_KEY exists=%s non_empty=%s APP_ENV=%r",
+        "JWT startup diagnostic: JWT_SECRET_KEY exists=%s non_empty=%s "
+        "JWT_SECRET_KEY_TEST exists=%s non_empty=%s APP_ENV=%r",
         "JWT_SECRET_KEY" in os.environ,
         bool(os.environ.get("JWT_SECRET_KEY")),
+        "JWT_SECRET_KEY_TEST" in os.environ,
+        bool(os.environ.get("JWT_SECRET_KEY_TEST")),
         os.environ.get("APP_ENV", "<unset>"),
     )
 
