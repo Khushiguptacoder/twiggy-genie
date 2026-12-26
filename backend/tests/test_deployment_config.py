@@ -9,6 +9,7 @@ os.environ.setdefault("JWT_SECRET_KEY", "deployment-config-test-key")
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -69,6 +70,16 @@ class DeploymentConfigurationTests(unittest.TestCase):
         neon_url = "postgresql://test-user:test-password@neon.invalid/twiggy?sslmode=require"
         with patch.dict(os.environ, {"DATABASE_URL": neon_url}, clear=True):
             self.assertEqual(get_database_url(), neon_url)
+
+    def test_postgresql_default_driver_is_declared_without_connecting(self):
+        dummy_url = make_url(
+            "postgresql://test-user:test-password@localhost/test_database"
+        )
+        self.assertEqual(dummy_url.get_driver_name(), "psycopg")
+
+        requirements_path = Path(__file__).resolve().parents[1] / "requirements.txt"
+        requirements = requirements_path.read_text(encoding="utf-8").splitlines()
+        self.assertIn("psycopg[binary]>=3,<4", requirements)
 
     def test_vercel_url_supplies_public_mcp_urls_and_exact_transport_allowlists(self):
         with patch.dict(

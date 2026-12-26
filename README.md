@@ -95,8 +95,8 @@ authorization remain active as well.
 
 The Neon schema must already be provisioned before deployment. FastAPI and MCP
 do not run `create_all()` in production requests; no migration is run
-automatically. Local development retains schema creation. `psycopg2-binary` is
-declared for the existing `postgresql://` SQLAlchemy URL scheme.
+automatically. Local development retains schema creation. `psycopg[binary]` is
+declared for SQLAlchemy 2.1's default `postgresql://` driver and Neon PostgreSQL.
 
 The MCP server is mounted into FastAPI as an ASGI application with
 `stateless_http=True`; it is not launched as a second persistent process. The
